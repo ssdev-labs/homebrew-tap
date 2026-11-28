@@ -1,6 +1,6 @@
 cask "ssdev-wecanfixeverything" do
-  version "0.13.0"
-  sha256 "1cd21346af853f5345b10535906e2f9f54554f69b982f50bdea31e06aed97868"
+  version "0.14.0"
+  sha256 "a962169af25f6929824009a183cb0e249ec9c8e79685fe74503cb34d6b39646d"
 
   url "https://github.com/ssdev-labs/homebrew-tap/releases/download/ssdev-wecanfixeverything-v#{version}/ssdev-wecanfixanything-macos-universal.dmg"
   name "SSDEV 临时协助"
