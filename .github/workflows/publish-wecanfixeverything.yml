@@ -75,6 +75,7 @@ jobs:
       - name: Format and audit cask
         run: |
           brew tap-new ssdev-labs/release-validation
+          brew trust ssdev-labs/release-validation
           validation_tap="$(brew --repo ssdev-labs/release-validation)"
           mkdir -p "$validation_tap/Casks"
           cp Casks/ssdev-wecanfixeverything.rb "$validation_tap/Casks/"
@@ -104,6 +105,7 @@ jobs:
         run: |
           expected_version="${RELEASE_TAG#ssdev-wecanfixeverything-v}"
           brew tap ssdev-labs/tap
+          brew trust ssdev-labs/tap
           brew install --cask ssdev-labs/tap/ssdev-wecanfixeverything
           sudo /usr/bin/xattr -dr com.apple.quarantine "/Applications/WeCanFixEverything.app"
 
