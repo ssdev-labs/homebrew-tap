@@ -56,6 +56,7 @@ jobs:
       - name: Format and audit casks
         run: |
           brew tap-new ssdev-labs/release-validation
+          brew trust ssdev-labs/release-validation
           validation_tap="$(brew --repo ssdev-labs/release-validation)"
           mkdir -p "$validation_tap/Casks" Casks
           for cask in "$RUNNER_TEMP"/release-files/*.rb; do
