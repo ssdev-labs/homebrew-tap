@@ -2,7 +2,7 @@
 
 set -eu
 
-version="1.0.4"
+version="1.1.0"
 
 fail() {
   printf 'ssdev-cairn: %s\n' "$*" >&2
