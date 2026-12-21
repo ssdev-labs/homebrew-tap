@@ -16,7 +16,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 # Every publish rewrites the same database, so publishes run one at a time.
 concurrency:
@@ -24,25 +24,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: Build and publish
+  # The build runs code from the PKGBUILD and its dependencies, so it gets no write token.
+  build:
+    name: Build
     runs-on: ubuntu-latest
     container: archlinux:latest
     timeout-minutes: 90
+    permissions:
+      contents: read
     defaults:
       run:
         shell: bash
-    env:
-      GH_TOKEN: ${{ github.token }}
-      SOURCE_REPO: ${{ inputs.repo }}
-      SOURCE_TAG: ${{ inputs.tag }}
-      REPO_NAME: r12a
-      REPO_TAG: pacman
     steps:
       - name: Install build tools
         run: pacman -Syu --noconfirm --needed base-devel github-cli
 
       - name: Download the PKGBUILD
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REPO: ${{ inputs.repo }}
+          SOURCE_TAG: ${{ inputs.tag }}
         run: |
           mkdir build
           gh release download "$SOURCE_TAG" --repo "$SOURCE_REPO" --pattern PKGBUILD --dir build
@@ -61,14 +62,43 @@ jobs:
             echo "::error::expected one package, got: ${packages[*]}"
             exit 1
           fi
-          echo "PACKAGE=${packages[0]}" >> "$GITHUB_ENV"
+          mkdir ../out
+          cp "${packages[0]}" ../out/
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: out/*.pkg.tar.zst
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO_NAME: r12a
+      REPO_TAG: pacman
+    steps:
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed github-cli
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: repo
 
       - name: Add the package to the database
+        working-directory: repo
         run: |
-          mkdir repo
-          cp "$PACKAGE" repo/
-          cd repo
-          package_file="$(basename "$PACKAGE")"
+          package_file="$(basename "$(ls ./*.pkg.tar.zst)")"
           package_name="$(bsdtar -xOf "$package_file" .PKGINFO | awk -F ' = ' '$1 == "pkgname" { print $2 }')"
 
           if gh release view "$REPO_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
