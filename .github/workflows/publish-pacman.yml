@@ -95,10 +95,18 @@ jobs:
           name: package
           path: repo
 
-      - name: Add the package to the database
+      - name: Add the package to the database and upload it
+        # The package goes up before the database that names it, and the old package
+        # comes down only after the database stops naming it. The artifact comes from
+        # the untrusted build, so its name never reaches GITHUB_ENV.
         working-directory: repo
         run: |
-          package_file="$(basename "$(ls ./*.pkg.tar.zst)")"
+          packages=(*.pkg.tar.zst)
+          if (( ${#packages[@]} != 1 )) || [[ ! -f "${packages[0]}" ]]; then
+            echo "::error::expected one package in the artifact"
+            exit 1
+          fi
+          package_file="${packages[0]}"
           package_name="$(bsdtar -xOf "$package_file" .PKGINFO | awk -F ' = ' '$1 == "pkgname" { print $2 }')"
 
           if gh release view "$REPO_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
@@ -124,19 +132,10 @@ jobs:
           cp --remove-destination "$REPO_NAME.db.tar.gz" "$REPO_NAME.db"
           cp --remove-destination "$REPO_NAME.files.tar.gz" "$REPO_NAME.files"
           ls -l
-          {
-            echo "PACKAGE_FILE=$package_file"
-            echo "OLD_FILE=$old_file"
-          } >> "$GITHUB_ENV"
 
-      - name: Upload to the release
-        # The package goes up before the database that names it, and the old package
-        # comes down only after the database stops naming it.
-        working-directory: repo
-        run: |
-          gh release upload "$REPO_TAG" --repo "$GITHUB_REPOSITORY" --clobber "$PACKAGE_FILE"
+          gh release upload "$REPO_TAG" --repo "$GITHUB_REPOSITORY" --clobber "$package_file"
           gh release upload "$REPO_TAG" --repo "$GITHUB_REPOSITORY" --clobber \
             "$REPO_NAME.db" "$REPO_NAME.db.tar.gz" "$REPO_NAME.files" "$REPO_NAME.files.tar.gz"
-          if [[ -n "$OLD_FILE" && "$OLD_FILE" != "$PACKAGE_FILE" ]]; then
-            gh release delete-asset "$REPO_TAG" "$OLD_FILE" --repo "$GITHUB_REPOSITORY" --yes
+          if [[ -n "$old_file" && "$old_file" != "$package_file" ]]; then
+            gh release delete-asset "$REPO_TAG" "$old_file" --repo "$GITHUB_REPOSITORY" --yes
           fi
