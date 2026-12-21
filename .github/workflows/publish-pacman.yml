@@ -1,0 +1,112 @@
+name: Publish pacman package
+
+# Builds the PKGBUILD attached to a release and adds the package to the r12a
+# pacman repository, which lives as assets of this repository's "pacman" release:
+#   Server = https://github.com/ssdev-labs/homebrew-tap/releases/download/pacman
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: Repository whose release carries a PKGBUILD asset, such as yahuo/jemmina
+        required: true
+        type: string
+      tag:
+        description: Release tag in that repository, such as v0.3.1
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+# Every publish rewrites the same database, so publishes run one at a time.
+concurrency:
+  group: pacman-r12a
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and publish
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_REPO: ${{ inputs.repo }}
+      SOURCE_TAG: ${{ inputs.tag }}
+      REPO_NAME: r12a
+      REPO_TAG: pacman
+    steps:
+      - name: Install build tools
+        run: pacman -Syu --noconfirm --needed base-devel github-cli
+
+      - name: Download the PKGBUILD
+        run: |
+          mkdir build
+          gh release download "$SOURCE_TAG" --repo "$SOURCE_REPO" --pattern PKGBUILD --dir build
+
+      - name: Build the package
+        # makepkg refuses to run as root, and installs the dependencies with sudo.
+        run: |
+          useradd -m builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+          chown -R builder build
+          cd build
+          runuser -u builder -- makepkg --syncdeps --noconfirm
+          # The image's makepkg.conf enables debug packages; only the main package is published.
+          mapfile -t packages < <(runuser -u builder -- makepkg --packagelist | grep -v -- '-debug-')
+          if (( ${#packages[@]} != 1 )); then
+            echo "::error::expected one package, got: ${packages[*]}"
+            exit 1
+          fi
+          echo "PACKAGE=${packages[0]}" >> "$GITHUB_ENV"
+
+      - name: Add the package to the database
+        run: |
+          mkdir repo
+          cp "$PACKAGE" repo/
+          cd repo
+          package_file="$(basename "$PACKAGE")"
+          package_name="$(bsdtar -xOf "$package_file" .PKGINFO | awk -F ' = ' '$1 == "pkgname" { print $2 }')"
+
+          if gh release view "$REPO_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            if gh release view "$REPO_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' |
+              grep -Fxq "$REPO_NAME.db.tar.gz"; then
+              gh release download "$REPO_TAG" --repo "$GITHUB_REPOSITORY" \
+                --pattern "$REPO_NAME.db.tar.gz" --pattern "$REPO_NAME.files.tar.gz"
+            fi
+          else
+            gh release create "$REPO_TAG" --repo "$GITHUB_REPOSITORY" --target master --latest=false \
+              --title "pacman repository r12a" \
+              --notes "Packages and database of the r12a pacman repository. Server = https://github.com/$GITHUB_REPOSITORY/releases/download/$REPO_TAG"
+          fi
+
+          old_file=""
+          if [[ -f "$REPO_NAME.db.tar.gz" ]]; then
+            old_file="$(bsdtar -xOf "$REPO_NAME.db.tar.gz" |
+              awk -v name="$package_name" '/^%FILENAME%$/ { getline file } /^%NAME%$/ { getline n; if (n == name) print file }')"
+          fi
+
+          repo-add "$REPO_NAME.db.tar.gz" "$package_file"
+          # Release assets can't be symlinks, so the database names repo-add links are copies.
+          cp --remove-destination "$REPO_NAME.db.tar.gz" "$REPO_NAME.db"
+          cp --remove-destination "$REPO_NAME.files.tar.gz" "$REPO_NAME.files"
+          ls -l
+          {
+            echo "PACKAGE_FILE=$package_file"
+            echo "OLD_FILE=$old_file"
+          } >> "$GITHUB_ENV"
+
+      - name: Upload to the release
+        # The package goes up before the database that names it, and the old package
+        # comes down only after the database stops naming it.
+        working-directory: repo
+        run: |
+          gh release upload "$REPO_TAG" --repo "$GITHUB_REPOSITORY" --clobber "$PACKAGE_FILE"
+          gh release upload "$REPO_TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            "$REPO_NAME.db" "$REPO_NAME.db.tar.gz" "$REPO_NAME.files" "$REPO_NAME.files.tar.gz"
+          if [[ -n "$OLD_FILE" && "$OLD_FILE" != "$PACKAGE_FILE" ]]; then
+            gh release delete-asset "$REPO_TAG" "$OLD_FILE" --repo "$GITHUB_REPOSITORY" --yes
+          fi
