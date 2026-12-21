@@ -2,6 +2,32 @@
 
 用于发布 `ssdev-labs` 软件包的公开 Homebrew cask 和发行文件。
 
+## Omarchy / Arch Linux：pacman 仓库 r12a
+
+在 `/etc/pacman.conf` 末尾加入（包未签名）：
+
+```ini
+[r12a]
+SigLevel = Optional TrustAll
+Server = https://github.com/ssdev-labs/homebrew-tap/releases/download/pacman
+```
+
+然后同步并安装，之后的新版本随 `omarchy update` 一起更新：
+
+```sh
+omarchy update
+omarchy pkg add jemmina
+```
+
+普通 Arch 上用 `sudo pacman -Syu jemmina`。
+
+包和数据库是本仓库 `pacman` Release 的附件。各项目发版后带上 `PKGBUILD` 附件，再运行
+`publish-pacman.yml`，由它构建并加入数据库：
+
+```sh
+gh workflow run publish-pacman.yml --repo ssdev-labs/homebrew-tap -f repo=yahuo/jemmina -f tag=v0.3.1
+```
+
 ## NoType
 
 菜单栏语音输入、翻译与 Neo 语音助手，支持 Apple Silicon、macOS 14 或更新版本。
