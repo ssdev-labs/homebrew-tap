@@ -1,6 +1,6 @@
 cask "argus" do
-  version "0.2.0"
-  sha256 "8e863473fd0ef17a5556b99252982832190bd185b5687b0c10a76f79d706d703"
+  version "0.2.1"
+  sha256 "4f14ddcfa9760352ace629fa9ca418bfea7884b1b20771c5ec9eb7db4a46e919"
 
   url "https://github.com/ssdev-labs/homebrew-tap/releases/download/argus-v#{version}/argus-mac-arm64.zip"
   name "Argus"
