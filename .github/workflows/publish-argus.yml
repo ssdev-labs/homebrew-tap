@@ -1,0 +1,179 @@
+name: Publish Argus
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Public release tag such as argus-v0.2.0
+        required: true
+        type: string
+  repository_dispatch:
+    types:
+      - publish-argus
+
+permissions:
+  contents: write
+
+concurrency:
+  group: homebrew-tap-casks
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.event.client_payload.tag }}
+    steps:
+      - name: Check out tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download and validate public release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^argus-v(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$ ]]; then
+            echo "::error::invalid release tag: $RELEASE_TAG"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/release-files"
+          gh release download "$RELEASE_TAG" \
+            --pattern SHA256SUMS.txt \
+            --pattern argus-mac-arm64.zip \
+            --pattern argus-windows-x64-setup.exe \
+            --pattern argus-linux-x64.tar.zst \
+            --pattern PKGBUILD \
+            --pattern argus.rb \
+            --pattern argus.ps1 \
+            --dir "$RUNNER_TEMP/release-files"
+
+          cd "$RUNNER_TEMP/release-files"
+          for asset in \
+            argus-mac-arm64.zip \
+            argus-windows-x64-setup.exe \
+            argus-linux-x64.tar.zst \
+            PKGBUILD; do
+            checksum_line="$(awk -v name="$asset" '$2 == name { count++; line = $0 } END { if (count == 1) print line }' SHA256SUMS.txt)"
+            if [[ -z "$checksum_line" ]]; then
+              echo "::error::SHA256SUMS.txt must contain exactly one entry for $asset"
+              exit 1
+            fi
+            printf '%s\n' "$checksum_line" | shasum -a 256 -c -
+          done
+      - name: Update package files
+        run: |
+          version="${RELEASE_TAG#argus-v}"
+          mac_sha="$(awk '$2 == "argus-mac-arm64.zip" { print $1 }' "$RUNNER_TEMP/release-files/SHA256SUMS.txt")"
+          linux_sha="$(awk '$2 == "argus-linux-x64.tar.zst" { print $1 }' "$RUNNER_TEMP/release-files/SHA256SUMS.txt")"
+
+          cask="$RUNNER_TEMP/release-files/argus.rb"
+          installer="$RUNNER_TEMP/release-files/argus.ps1"
+          pkgbuild="$RUNNER_TEMP/release-files/PKGBUILD"
+          if ! grep -Fqx "  version \"$version\"" "$cask" ||
+            ! grep -Fqx "  sha256 \"$mac_sha\"" "$cask" ||
+            ! grep -Fqx "    [string]\$Version = \"$version\"," "$installer" ||
+            ! grep -Fqx "pkgver=$version" "$pkgbuild" ||
+            ! grep -Fqx "sha256sums=('$linux_sha')" "$pkgbuild"; then
+            echo "::error::release package files do not match $RELEASE_TAG"
+            exit 1
+          fi
+
+          mkdir -p Casks installers
+          cp "$cask" Casks/argus.rb
+          cp "$installer" installers/argus.ps1
+      - name: Format and audit cask
+        run: |
+          brew tap-new ssdev-labs/release-validation
+          brew trust ssdev-labs/release-validation
+          validation_tap="$(brew --repo ssdev-labs/release-validation)"
+          mkdir -p "$validation_tap/Casks"
+          cp Casks/argus.rb "$validation_tap/Casks/"
+          brew style --fix --cask ssdev-labs/release-validation/argus
+          brew style --cask ssdev-labs/release-validation/argus
+          brew audit --cask --strict --except token_conflicts ssdev-labs/release-validation/argus
+          cp "$validation_tap/Casks/argus.rb" Casks/
+      - name: Commit package files
+        run: |
+          git add Casks/argus.rb installers/argus.ps1
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git config user.name "ssdev-labs tap release bot"
+          git config user.email "actions@github.com"
+          git commit -m "chore(tap): 发布 $RELEASE_TAG"
+          git push origin master
+
+  verify-macos:
+    needs: publish
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.event.client_payload.tag }}
+    steps:
+      - name: Install from the public tap
+        run: |
+          expected_version="${RELEASE_TAG#argus-v}"
+          brew tap ssdev-labs/tap
+          brew trust ssdev-labs/tap
+          brew install --cask ssdev-labs/tap/argus
+          /usr/bin/xattr -dr com.apple.quarantine "/Applications/Argus.app"
+
+          app_version="$(plutil -extract CFBundleShortVersionString raw /Applications/Argus.app/Contents/Info.plist)"
+          test "$app_version" = "$expected_version"
+          test -x /Applications/Argus.app/Contents/Resources/bin/argus
+          test -f /Applications/Argus.app/Contents/Resources/Skills/argus/SKILL.md
+
+          brew uninstall --cask ssdev-labs/tap/argus
+
+  verify-windows:
+    needs: publish
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.event.client_payload.tag }}
+    steps:
+      - name: Install twice from the public Raw URL
+        shell: powershell
+        run: |
+          $expectedVersion = $env:RELEASE_TAG.Substring("argus-v".Length)
+          $installerUrl = "https://raw.githubusercontent.com/ssdev-labs/homebrew-tap/master/installers/argus.ps1"
+          $versionPattern = '\[string\]\$Version = "' + [Regex]::Escape($expectedVersion) + '"'
+          $installer = $null
+          for ($attempt = 1; $attempt -le 30; $attempt++) {
+              try {
+                  $candidate = Invoke-RestMethod $installerUrl
+                  if ($candidate -match $versionPattern) {
+                      $installer = $candidate
+                      break
+                  }
+              } catch {
+                  if ($attempt -eq 30) { throw }
+              }
+              Start-Sleep -Seconds 10
+          }
+          if ($null -eq $installer) {
+              throw "The public installer did not converge to $expectedVersion."
+          }
+
+          & ([ScriptBlock]::Create($installer))
+          Start-Sleep -Seconds 5
+          & ([ScriptBlock]::Create($installer))
+
+          $installDirectory = Join-Path $env:LOCALAPPDATA "Programs\Argus"
+          $packageJson = Join-Path $installDirectory "resources\argus\package.json"
+          $cli = Join-Path $installDirectory "resources\bin\argus.cmd"
+          $skill = Join-Path $installDirectory "resources\Skills\argus\SKILL.md"
+          $actualVersion = (Get-Content -LiteralPath $packageJson -Raw -Encoding UTF8 | ConvertFrom-Json).version
+          if ($actualVersion -ne $expectedVersion) {
+              throw "The installed Argus reported $actualVersion; expected $expectedVersion."
+          }
+          if (-not (Test-Path -LiteralPath $cli -PathType Leaf)) {
+              throw "The installed CLI is missing."
+          }
+          if (-not (Test-Path -LiteralPath $skill -PathType Leaf)) {
+              throw "The installed Agent Skill is missing."
+          }
+
+          & ([ScriptBlock]::Create($installer)) -Uninstall
+          if (Test-Path -LiteralPath $installDirectory) {
+              throw "The installation directory remains after uninstall."
+          }

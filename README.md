@@ -28,6 +28,92 @@ omarchy pkg add jemmina
 gh workflow run publish-pacman.yml --repo ssdev-labs/homebrew-tap -f repo=yahuo/jemmina -f tag=v0.3.1
 ```
 
+## Argus
+
+基于 Pi Roam 的个人 Bot 应用。
+
+### macOS
+
+支持 Apple Silicon、macOS 13（Ventura）或更新版本。Homebrew 核心仓库中已有同名的命令行包 `argus`，安装、升级和卸载一律使用完整名称并带上 `--cask`：
+
+```sh
+brew install --cask ssdev-labs/tap/argus
+```
+
+“应用程序”里已有手动装的 Argus 时，先退出它，再运行下面这条覆盖安装（不加 `--force` 时 Homebrew 会因目标已存在而报错）：
+
+```sh
+brew install --cask --force ssdev-labs/tap/argus
+```
+
+当前 macOS 安装包未经过 Apple 公证。如果首次启动被 Gatekeeper 拦截，只移除 Argus 自身的隔离标记后再打开：
+
+```sh
+/usr/bin/xattr -dr com.apple.quarantine "/Applications/Argus.app"
+open "/Applications/Argus.app"
+```
+
+不要全局关闭 Gatekeeper。`argus` 命令行工具和 Skill 已包含在 `Argus.app` 内，在 Argus 的「设置 › 允许其他程序操作」中查看路径并启用。
+
+升级和卸载（保留数据）：
+
+```sh
+brew upgrade --cask ssdev-labs/tap/argus
+brew uninstall --cask ssdev-labs/tap/argus
+```
+
+### Windows
+
+在 Windows 10/11 x64 的 PowerShell 5.1 或更高版本中运行：
+
+```powershell
+irm https://raw.githubusercontent.com/ssdev-labs/homebrew-tap/master/installers/argus.ps1 | iex
+```
+
+脚本固定到已发布版本，校验安装程序 SHA-256 后静默安装到 `%LOCALAPPDATA%\Programs\Argus`（不需要管理员权限），确认版本后自动打开 Argus。重复运行同一条命令即可升级；若 Argus 正在运行，安装程序会先请它退出。
+
+卸载（保留 `%LOCALAPPDATA%\Argus` 中的数据）：
+
+```powershell
+$installer = irm https://raw.githubusercontent.com/ssdev-labs/homebrew-tap/master/installers/argus.ps1
+& ([ScriptBlock]::Create($installer)) -Uninstall
+```
+
+### Omarchy / Arch Linux
+
+在 `/etc/pacman.conf` 末尾添加 `[r12a]` pacman 仓库（若已按顶部「Omarchy / Arch Linux：pacman 仓库 r12a」配好可跳过）：
+
+```ini
+[r12a]
+SigLevel = Optional TrustAll
+Server = https://github.com/ssdev-labs/homebrew-tap/releases/download/pacman
+```
+
+然后同步并安装 `argus-bot`（AUR 已有同名的 `argus` / `argus-bin`，包名写作 `argus-bot`）：
+
+```sh
+omarchy update
+omarchy pkg add argus-bot
+```
+
+普通 Arch Linux 上使用 `sudo pacman -Syu argus-bot`。
+
+- 装在 Omarchy 上时，运行一次下面这条命令为当前用户安装跟随主题的图标模板：
+
+  ```sh
+  /opt/argus/install.sh --omarchy-icons
+  ```
+
+- 之前从压缩包装到 `~/.local/lib/argus` 的用户，先卸载旧副本（数据保留），否则启动器仍会打开旧副本：
+
+  ```sh
+  ~/.local/lib/argus/install.sh --uninstall
+  ```
+
+  卸载旧副本会同时删掉旧的登录启动项；之前开过“登录时打开”的，装好新版后要在新版设置里重新打开。
+
+升级随 `omarchy update`（或 `sudo pacman -Syu`）；卸载（保留数据）用 `omarchy pkg remove argus-bot`（或 `sudo pacman -R argus-bot`）。
+
 ## NoType
 
 菜单栏语音输入、翻译与 Neo 语音助手，支持 Apple Silicon、macOS 14 或更新版本。
@@ -183,6 +269,7 @@ $installer = irm https://raw.githubusercontent.com/ssdev-labs/homebrew-tap/maste
 
 | 软件包 | 说明 |
 | --- | --- |
+| `argus` / `argus-bot` | 基于 Pi Roam 的个人 Bot 应用。 |
 | `notype` | 菜单栏语音输入、翻译与 Neo 语音助手。 |
 | `ssdev-wecanfixeverything` | 临时、定向、自动过期的远程排查通道。 |
 | `ssdev-cairn` | 为 Git 提交信息添加本地 AI 编程上下文。 |
