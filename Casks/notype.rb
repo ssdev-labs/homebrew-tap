@@ -1,6 +1,6 @@
 cask "notype" do
-  version "2.1.0"
-  sha256 "f7e89702a7fe475f4568c6324865a48641fadc7fa4a643c1d2979199a2606185"
+  version "2.1.2"
+  sha256 "f6531a80c7688c1065cbe32504e9a5400ee6a91c260fefdaf406a39b6d99543e"
 
   url "https://github.com/yahuo/NoType/releases/download/v#{version}/NoType-#{version}-macOS.dmg"
   name "NoType"
